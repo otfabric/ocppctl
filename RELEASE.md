@@ -1,5 +1,32 @@
 # ocppctl Releases
 
+## v0.6.2
+
+**Date:** 2026-11-30
+**Previous release:** v0.6.1
+
+### Summary
+
+Built on go-ocpp v0.6.0 (was v0.5.0). No command, flag, exit code or JSON output changes.
+
+### Changed
+
+- Built on go-ocpp v0.6.0 (was v0.5.0) (go-ocpp RELEASE.md, v0.6.0), the library's release for otfabric/engineering policy 1.7. What reaches the tool:
+  - A panic in a callback ocppctl gives go-ocpp on a connection's goroutines (the simulated station's state handler, the client's metrics recorder, the `--debug` frame trace, and the `server start` authenticator) is recovered and logged by the library instead of ending the process; on the server a panicking authenticator refuses the station with HTTP 500. ocppctl's own callbacks are not known to panic.
+  - With `--debug`, the client's log lines of a connection on stderr carry a `session_id` (a random identifier per connection, as the server's already had). Its JSON output is unchanged.
+  - The `server start` refusal events (`refused`, with identity, remote address and reason) are unchanged: ocppctl's reasons come from its own authenticator wrapper, not from go-ocpp's error texts, which changed in v0.6.0.
+- The library's new message authorizer and decision observer (`WithMessageAuthorizer`, `WithDecisionObserver`) are not used by the tool.
+
+### Build
+
+- The release workflow uses `otfabric/.github` go-binary-release.yml v3.9.0 (was v3.8.0), which refuses draft release notes.
+
+### Documentation
+
+- docs/KNOWN_ISSUES.md: ocppctl requires go-ocpp v0.6.0.
+
+---
+
 ## v0.6.1
 
 **Date:** 2026-11-16
