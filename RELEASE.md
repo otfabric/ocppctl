@@ -1,5 +1,51 @@
 # ocppctl Releases
 
+## v0.6.3
+
+**Date:** 2026-12-04
+**Previous release:** v0.6.2
+
+### Summary
+
+Built on go-ocpp v0.7.1 (was v0.6.0), which fixes
+[GHSA-vhgf-h95f-9v25](https://github.com/otfabric/go-ocpp/security/advisories/GHSA-vhgf-h95f-9v25).
+`server start --max-stations` now also bounds the stations being authenticated. No
+command, flag, exit code or JSON output changes.
+
+### Changed
+
+- Built on go-ocpp v0.7.1 (was v0.6.0) (go-ocpp RELEASE.md, v0.7.0 and v0.7.1). What
+  reaches the tool:
+  - **`server start`:** the CSMS counts the stations whose authentication has not
+    finished against `--max-stations` (10000 when 0), and one source address (an IPv4
+    address, or an IPv6 /64) has at most an eighth of them, at least one. A station past
+    either bound is refused with HTTP 503 before its credentials are checked, as a
+    station past `--max-stations` sessions already was, and without a `refused` event.
+    ocppctl checks a password or a client certificate without waiting, so the bound
+    matters only with a small `--max-stations` and many stations of one host connecting
+    at the same moment. The help text and docs/server-config.md say so. The TLS
+    handshake bound of go-ocpp v0.7.0 does not apply: ocppctl serves TLS itself.
+  - **Simulated station and `client` commands:** go-ocpp v0.7.0 changes the contract of
+    the client's state handler and of its `Metrics.OnConnect` and `OnDisconnect`
+    (`### Breaking`): they run after the client's lock is released, possibly on another
+    goroutine. The simulated station's state handler already used only its arguments,
+    did not call the client and did not block, so its events are unchanged. The
+    handshake recorder learnt the negotiated compression from `OnConnect`, which no
+    longer always comes before `Connect` returns: `Dial` now waits for it, within the
+    connect timeout, so that `compression` in `client probe` and in the station's
+    `connected` event cannot be reported false for a connection that negotiated it.
+
+### Tests
+
+- `internal/conn`: `TestRecorderAwaitsOnConnect`.
+
+### Documentation
+
+- docs/KNOWN_ISSUES.md: ocppctl requires go-ocpp v0.7.1. docs/server-config.md and the
+  help of `--max-stations`: the bound on stations being authenticated.
+
+---
+
 ## v0.6.2
 
 **Date:** 2026-11-30

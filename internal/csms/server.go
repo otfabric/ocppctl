@@ -56,7 +56,7 @@ type StartConfig struct {
 	TLSClientCA       string   `flag:"tls-client-ca" env:"OCPPCTL_TLS_CLIENT_CA" desc:"PEM file of the CAs of station client certificates (security profile 3: identity = certificate CN)"`
 	InsecureTransport bool     `flag:"insecure-transport" env:"OCPPCTL_INSECURE_TRANSPORT" desc:"Allow listening without TLS (ws://, security profiles 0 and 1): no encryption"`
 	ControlSocket     string   `flag:"control-socket" env:"OCPPCTL_CONTROL_SOCKET" desc:"Unix socket that server call and server stations use; empty disables it"`
-	MaxStations       int      `flag:"max-stations" env:"OCPPCTL_MAX_STATIONS" desc:"Most stations connected at once; more are refused with HTTP 503 (0: go-ocpp's default, 10000)"`
+	MaxStations       int      `flag:"max-stations" env:"OCPPCTL_MAX_STATIONS" desc:"Most stations connected at once, and being authenticated (from one source address, an eighth of them, at least one); more are refused with HTTP 503 (0: go-ocpp's default, 10000)"`
 	PingInterval      string   `flag:"ping-interval" env:"OCPPCTL_PING_INTERVAL" desc:"Send a WebSocket ping to every station at this interval, and drop it when the pong is late (0: no pings)"`
 	RateLimit         float64  `flag:"rate-limit" env:"OCPPCTL_RATE_LIMIT" desc:"Handle at most this many messages a second per station, up to 1000000; more wait (0: no limit)"`
 	RateBurst         int      `flag:"rate-burst" env:"OCPPCTL_RATE_BURST" desc:"Burst of --rate-limit (default: the rate, rounded up)"`

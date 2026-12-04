@@ -34,7 +34,7 @@ ocppctl server start [--config csms.yaml] [flags]
 | `--tls-client-ca` | `OCPPCTL_TLS_CLIENT_CA` | | verify station client certificates against these CAs (security profile 3) |
 | `--insecure-transport` | `OCPPCTL_INSECURE_TRANSPORT` | false | allow listening without TLS (ws://) |
 | `--control-socket` | `OCPPCTL_CONTROL_SOCKET` | `ocppctl.sock` | the control socket; an empty value disables it |
-| `--max-stations` | `OCPPCTL_MAX_STATIONS` | 0 (10000) | more simultaneous stations are refused with HTTP 503 |
+| `--max-stations` | `OCPPCTL_MAX_STATIONS` | 0 (10000) | more simultaneous stations are refused with HTTP 503; the same number bounds the stations being authenticated at once, of which one source address (an IPv4 address or an IPv6 /64) has at most an eighth, at least one (go-ocpp v0.7.0 and v0.7.1) |
 | `--ping-interval` | `OCPPCTL_PING_INTERVAL` | 0 | send WebSocket pings at this interval and drop a station whose pong is late |
 | `--rate-limit`, `--rate-burst` | `OCPPCTL_RATE_LIMIT`, `OCPPCTL_RATE_BURST` | 0 | handle at most this many messages a second per station, up to 1000000 (more wait; OCPP has no "too many" error); the burst defaults to the rate, rounded up. A rate that is not a number in that range is refused (exit 3) |
 | `--allow` | `OCPPCTL_ALLOW` | any | accept connections only from these addresses or CIDR prefixes (others: HTTP 403) |
