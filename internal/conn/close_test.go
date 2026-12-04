@@ -119,3 +119,27 @@ func TestStopWhenTheCloseIsNotCompleted(t *testing.T) {
 		t.Fatalf("Stop had not returned after %s", limit)
 	}
 }
+
+// Since go-ocpp v0.7.0 the client may report OnConnect after Connect returned (from its
+// supervisor's goroutine, when a report of it is already running): await waits for it,
+// or for its context, and OnConnect may come again after a reconnection.
+func TestRecorderAwaitsOnConnect(t *testing.T) {
+	r := newRecorder()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r.await(ctx) // not reported yet: the context ends the wait
+	if r.handshake(ocpp.V16).Compression {
+		t.Fatal("compression before OnConnect")
+	}
+
+	go r.OnConnect(ocpp.ConnInfo{Compression: true})
+	r.await(context.Background())
+	if !r.handshake(ocpp.V16).Compression {
+		t.Fatal("await returned before OnConnect recorded the compression")
+	}
+	r.OnConnect(ocpp.ConnInfo{}) // a reconnection
+	r.await(context.Background())
+	if r.handshake(ocpp.V16).Compression {
+		t.Fatal("the reconnection's OnConnect was not recorded")
+	}
+}

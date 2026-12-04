@@ -269,13 +269,32 @@ type recorder struct {
 	took        time.Duration
 	tls         *tls.ConnectionState
 	compression bool
+	// reported is closed once OnConnect has been called.
+	reported chan struct{}
+	once     sync.Once
 }
 
-// OnConnect implements ocpp.Metrics: it is called before Connect returns.
+func newRecorder() *recorder { return &recorder{reported: make(chan struct{})} }
+
+// OnConnect implements ocpp.Metrics. Since go-ocpp v0.7.0 the client reports it after its
+// lock is released, in order with its state changes: on the goroutine of Connect before
+// Connect returns, unless a report is already running on another goroutine (one of the
+// client's supervisor, after a connection lost at once), which then reports it. Dial
+// waits for it (await).
 func (r *recorder) OnConnect(info ocpp.ConnInfo) {
 	r.mu.Lock()
 	r.compression = info.Compression
 	r.mu.Unlock()
+	r.once.Do(func() { close(r.reported) })
+}
+
+// await waits until OnConnect has been called, or ctx ends. A Connect that returned nil
+// has recorded its OnConnect, so it comes, unless a state handler does not return.
+func (r *recorder) await(ctx context.Context) {
+	select {
+	case <-r.reported:
+	case <-ctx.Done():
+	}
 }
 
 // trace returns ctx with a trace of the handshake requests; the last request counts, as
@@ -339,7 +358,7 @@ type Conn struct {
 
 // New builds the client without connecting.
 func New(p *Parsed, o Options) (*Conn, error) {
-	rec := &recorder{}
+	rec := newRecorder()
 	opts := []client.Option{
 		client.WithVersions(p.Versions...),
 		client.WithHTTPClient(httpClient(p)),
@@ -392,6 +411,7 @@ func Dial(ctx context.Context, p *Parsed, o Options) (*Conn, error) {
 		}
 		return nil, ocpperr.Wrap(err, "", false)
 	}
+	c.rec.await(cctx)
 	c.Handshake = c.rec.handshake(c.Version())
 	return c, nil
 }
