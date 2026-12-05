@@ -1,5 +1,35 @@
 # ocppctl Releases
 
+## v0.6.6
+
+**Date:** 2026-12-06
+**Previous release:** v0.6.5
+
+### Summary
+
+`server start` now closes the connection of every request it answers itself at once,
+also when the request announced a body that never comes. No command, flag, exit code or
+JSON output changes.
+
+### Fixed
+
+- **`server start`:** a request that the CSMS answers itself (HTTP 404 for a wrong path,
+  403 for an address outside `--allow`, 503 once the server is stopping) asks for its
+  connection to be closed. When the request announced a body, Go's HTTP server first read
+  that body, up to 256 KiB, without a deadline, so a client that did not send it kept the
+  connection open. The CSMS now stops reading such a request when it answers, and the
+  connection closes. The answers and the `refused` events are unchanged. Requests handed
+  to go-ocpp are bounded by go-ocpp v0.9.0 itself.
+
+### Tests
+
+- `internal/csms`: `TestAnsweredRequestEndsItsConnection` (404, 403 and 503, each with
+  20 connections that announce a body and do not send it: none stays open) and
+  `TestRefusedPasswordEndsItsConnection` (the same for a request go-ocpp refuses with
+  401). Both failed before; the second passes with go-ocpp v0.9.0 alone.
+
+---
+
 ## v0.6.5
 
 **Date:** 2026-12-06
