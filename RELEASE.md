@@ -1,5 +1,67 @@
 # ocppctl Releases
 
+## v0.6.5
+
+**Date:** 2026-12-06
+**Previous release:** v0.6.4
+
+### Summary
+
+Built on go-ocpp v0.9.0 (was v0.8.1). go-ocpp v0.9.0 fixes
+[GHSA-r4pm-hfpw-8992](https://github.com/otfabric/go-ocpp/security/advisories/GHSA-r4pm-hfpw-8992)
+and completes go-ocpp's work on application code: nothing in the library waits for it any
+more. No command, flag, exit code or JSON output changes, and no code change in ocppctl.
+
+### Changed
+
+- Built on go-ocpp v0.9.0 (was v0.8.1). See go-ocpp's RELEASE.md, section v0.9.0. These
+  are its Breaking changes that reach ocppctl, and what users can notice:
+  - **A lost connection is noticed while a handler runs** (`client run`, and the other
+    client commands, which answer the CSMS too). Before: after a lost connection, go-ocpp
+    waited for the handler answering a CSMS request on that connection to return before
+    it noticed the loss; until then the connection counted as up and was not redialled.
+    Now: the loss is noticed and reported at once, and `client run` redials (unless
+    `--no-reconnect`); the handler runs on, and its answer is lost with the old
+    connection. Who notices: a simulated station whose event output is held up (a
+    consumer that stops reading ocppctl's stdout) when the connection drops; it now
+    reports the loss and reconnects instead of staying connected until the output moves.
+  - **The state handler no longer holds the redial.** Before: once 16 state changes waited
+    for ocppctl's state handler, go-ocpp's supervisor waited for it before it recorded the
+    next lost connection. Now: the oldest waiting change is dropped, and the handler is told
+    the latest ones. ocppctl's state handler only records the state and emits an event, so
+    this is reached only when its event output is held up; then `disconnected` and
+    `reconnecting` events of a flapping connection can be missing in between.
+  - **The graceful close ends at the response timeout.** Before: closing a client connection
+    (go-ocpp's `Shutdown`) waited for the answers and SENDs in flight for ocppctl's 5 s
+    bound. Now: also at go-ocpp's response timeout, `--timeout`, when that comes first.
+    Who notices: a client command run with `--timeout` below 5 s whose last answer or SEND
+    takes longer than that to be written.
+  - **A 2.1 SEND stream no longer closes the connection.** Before: while a CALL of
+    ocppctl awaited its answer, a peer streaming SENDs past go-ocpp's incoming queue
+    closed the connection with 1008. Now: the SENDs past the bound are dropped and counted
+    by go-ocpp, and the connection goes on. Who notices: a `server start` control-socket
+    CALL, or a client command's CALL, to a peer that streams SENDs faster than they are
+    handled: the connection stays up, and the dropped SENDs are not reported
+    (`send_received`) or listed.
+  - **Observation classes** (`server start --debug`). Before: one goroutine wrote go-ocpp's
+    log records in the order they happened. Now: the records of an authentication refusal
+    are written by a goroutine of their own, and their order with the other records is not
+    kept; the records of refusals made before authentication (no identity, a foreign
+    Origin, the authentication budget) are counted past an eighth of go-ocpp's queue per
+    source and reason, and one Warn record says how many. Who notices: someone reading
+    the `--debug` output of a flood of refused requests: fewer lines, and a count.
+- The other Breaking changes of go-ocpp v0.9.0 do not reach ocppctl: its authenticators
+  (Basic credentials in memory, certificates) decide at once; `server start` stops with
+  go-ocpp's `Shutdown`, not `Close`; its client `Metrics` (the handshake recorder) is safe
+  for concurrent use; it sets no decision observer or message authorizer, reads no go-ocpp
+  `Stats`, and its session handlers do not panic.
+
+### Documentation
+
+- docs/KNOWN_ISSUES.md: ocppctl requires go-ocpp v0.9.0.
+
+---
+
 ## v0.6.4
 
 **Date:** 2026-12-05
