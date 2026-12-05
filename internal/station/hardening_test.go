@@ -255,6 +255,18 @@ func TestCallErrors(t *testing.T) {
 	}
 }
 
+// A follow-up that go-ocpp refuses to run after the response (past its
+// bound, or outside a CALL handler) is reported, not lost silently.
+func TestRefusedFollowUpReported(t *testing.T) {
+	ev := &events{}
+	s := New(Options{Parsed: parsed(t, "ws://h/CSR", ocpp.V16), Model: Demo(), Emit: ev.emit})
+	ran := false
+	s.after(context.Background(), "the reset", func() { ran = true })
+	if ran || countEvents(ev, "error") != 1 {
+		t.Fatalf("ran %v, events: %+v", ran, ev.snapshot())
+	}
+}
+
 // A full work queue drops the task and says so instead of blocking the dispatcher.
 func TestEnqueueFull(t *testing.T) {
 	ev := &events{}

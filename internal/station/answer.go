@@ -127,7 +127,7 @@ func (d *dispatcher) builtin(ctx context.Context, action string, req json.RawMes
 		if !s.hasTransaction(id) {
 			return rejected, nil, true
 		}
-		ocpp.AfterResponse(ctx, func() { s.enqueue(func(ctx context.Context) { s.stopSession(ctx, id, "Remote", "RemoteStop") }) })
+		s.after(ctx, "the remote stop", func() { s.enqueue(func(ctx context.Context) { s.stopSession(ctx, id, "Remote", "RemoteStop") }) })
 		return accepted, nil, true
 	case "Reset":
 		return d.reset(ctx, req)
@@ -182,7 +182,7 @@ func (d *dispatcher) builtin(ctx context.Context, action string, req json.RawMes
 			RequestID int `json:"requestId"`
 		}
 		_ = json.Unmarshal(req, &r)
-		ocpp.AfterResponse(ctx, func() { s.enqueue(func(ctx context.Context) { s.notifyReport(ctx, r.RequestID) }) })
+		s.after(ctx, "the report", func() { s.enqueue(func(ctx context.Context) { s.notifyReport(ctx, r.RequestID) }) })
 		return accepted, nil, true
 	}
 	return nil, nil, false
@@ -223,7 +223,7 @@ func (d *dispatcher) remoteStart(ctx context.Context, req json.RawMessage) (json
 	if d.v != ocpp.V16 {
 		s.setTx(sess, newTransactionID())
 	}
-	ocpp.AfterResponse(ctx, func() { s.enqueue(func(ctx context.Context) { s.startSession(ctx, sess) }) })
+	s.after(ctx, "the remote start", func() { s.enqueue(func(ctx context.Context) { s.startSession(ctx, sess) }) })
 	if d.v == ocpp.V16 {
 		return accepted, nil, true
 	}
@@ -250,7 +250,7 @@ func (d *dispatcher) trigger(ctx context.Context, req json.RawMessage) (json.Raw
 	if !known(d.v, r.RequestedMessage) {
 		return rejected, nil, true
 	}
-	ocpp.AfterResponse(ctx, func() { s.enqueue(func(ctx context.Context) { s.triggered(ctx, r.RequestedMessage) }) })
+	s.after(ctx, "the triggered message", func() { s.enqueue(func(ctx context.Context) { s.triggered(ctx, r.RequestedMessage) }) })
 	return accepted, nil, true
 }
 
@@ -502,6 +502,15 @@ func (d *dispatcher) reset(ctx context.Context, req json.RawMessage) (json.RawMe
 	default:
 		s.resetReason = "ImmediateReset"
 	}
-	ocpp.AfterResponse(ctx, func() { s.requestReset() })
+	s.after(ctx, "the reset", s.requestReset)
 	return accepted, nil, true
+}
+
+// after runs f once the response is on its way (ocpp.AfterResponse). Past
+// go-ocpp's bound on such functions running at once it is refused, and the
+// station reports that the follow-up was dropped, as for a full work queue.
+func (s *Station) after(ctx context.Context, what string, f func()) {
+	if !ocpp.AfterResponse(ctx, f) {
+		s.emit(types.StationEvent{Event: "error", Message: what + " was dropped: too many follow-ups run at once"})
+	}
 }
