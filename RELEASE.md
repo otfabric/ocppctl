@@ -1,5 +1,48 @@
 # ocppctl Releases
 
+## v0.6.4
+
+**Date:** 2026-12-05
+**Previous release:** v0.6.3
+
+### Summary
+
+Built on go-ocpp v0.8.1 (was v0.7.1). This fixes
+[GHSA-wfm2-h5ch-8ph7](https://github.com/otfabric/go-ocpp/security/advisories/GHSA-wfm2-h5ch-8ph7),
+which was fixed in go-ocpp v0.8.0. The simulated station now reports a follow-up message that
+go-ocpp refuses to run. No command, flag or exit code changes, and the JSON output is unchanged.
+
+### Changed
+
+- Built on go-ocpp v0.8.1 (was v0.7.1). See go-ocpp's RELEASE.md, sections v0.8.0 and v0.8.1.
+  These are the changes ocppctl users can notice:
+  - **Simulated station:** go-ocpp v0.8.0 bounds the functions registered with
+    `ocpp.AfterResponse` that run at once (64 per client). Past the bound,
+    `AfterResponse` returns false and the function does not run. The station sends its
+    follow-ups (the remote start and stop, the report, the triggered message, the reset)
+    this way after answering. When one is refused, the station now emits an `error`
+    event saying so, as it already did for a full work queue, instead of dropping it
+    without a trace.
+  - **`--debug` frame traces:** go-ocpp v0.8.0 delivers frame observations from a
+    bounded queue instead of on the connection's goroutine. A trace line can come
+    slightly after the event it belongs to. Closing a client still delivers the queued
+    traces before the command exits, within 500 ms.
+  - **`server start`:** a session is removed when its connection closes. A session whose
+    `connected` or `disconnected` handling still runs counts against `--max-stations`
+    until it returns. go-ocpp's `Shutdown` waits for those handlers within ocppctl's 5 s
+    shutdown bound. ocppctl's handlers only record and emit an event, so the events and
+    their order are unchanged.
+
+### Tests
+
+- `internal/station`: `TestRefusedFollowUpReported`.
+
+### Documentation
+
+- docs/KNOWN_ISSUES.md: ocppctl requires go-ocpp v0.8.1.
+
+---
+
 ## v0.6.3
 
 **Date:** 2026-12-04
