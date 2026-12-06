@@ -476,6 +476,16 @@ func (c *CSMS) reporting(a server.Authenticator) server.Authenticator {
 // hands the connection to the go-ocpp server. Once Run has stopped serving, a request is
 // refused with HTTP 503.
 func (c *CSMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A request this handler answers itself is not read any further: its answer asks for
+	// the connection to be closed, and net/http would first read up to 256 KiB of the body
+	// the request announced, without a deadline. A request handed to go-ocpp is go-ocpp's,
+	// which does the same for the requests it does not upgrade.
+	handed := false
+	defer func() {
+		if !handed {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		}
+	}()
 	c.mu.Lock()
 	if c.stopped {
 		c.mu.Unlock()
@@ -510,6 +520,7 @@ func (c *CSMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(c.pending, r.RemoteAddr)
 		c.mu.Unlock()
 	}()
+	handed = true
 	c.srv.ServeHTTP(rw, r)
 }
 

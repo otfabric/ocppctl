@@ -5,6 +5,7 @@ package csms
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -289,3 +290,117 @@ func TestControlStaleSocket(t *testing.T) {
 		t.Errorf("stations: %+v", st.Error)
 	}
 }
+
+// postWithoutBody sends, on n connections to addr, a request for path that announces a body
+// and never sends it, and returns the connections with the status each was answered with.
+func postWithoutBody(t *testing.T, addr, path, header string, n int) ([]*bufio.Reader, []int) {
+	t.Helper()
+	readers := make([]*bufio.Reader, 0, n)
+	statuses := make([]int, 0, n)
+	for range n {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		if _, err := io.WriteString(c, "POST "+path+" HTTP/1.1\r\nHost: x\r\n"+header+"Content-Length: 64\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		br := bufio.NewReader(c)
+		resp, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		readers = append(readers, br)
+		statuses = append(statuses, resp.StatusCode)
+	}
+	return readers, statuses
+}
+
+// stillOpen counts the connections of readers the server has not closed within 3 s.
+func stillOpen(readers []*bufio.Reader) int {
+	open := 0
+	for _, br := range readers {
+		if _, err := br.ReadByte(); err != io.EOF {
+			open++
+		}
+	}
+	return open
+}
+
+// A request that server start answers itself (a path that is not <prefix><identity>, an
+// address --allow refuses, a request after it stopped) is not read any further: its
+// connection closes once the answer is written, also when the request announced a body
+// that does not come. None of 20 such connections stays open.
+func TestAnsweredRequestEndsItsConnection(t *testing.T) {
+	const n = 20
+	for name, tc := range map[string]struct {
+		allow   []string
+		path    string
+		stopped bool
+		status  int
+	}{
+		"path":    {path: "/a/b", status: http.StatusNotFound},
+		"allow":   {allow: []string{"10.9.9.9"}, path: "/CS1", status: http.StatusForbidden},
+		"stopped": {path: "/CS1", stopped: true, status: http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var addr string
+			if tc.stopped {
+				// The state Run leaves the handler in once it has stopped: set under mu,
+				// as Run does, with a server of the test still accepting requests.
+				c := &CSMS{}
+				c.mu.Lock()
+				c.stopped = true
+				c.mu.Unlock()
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				hs := &http.Server{Handler: c, ReadHeaderTimeout: time.Minute}
+				go func() { _ = hs.Serve(ln) }()
+				t.Cleanup(func() { _ = hs.Close() })
+				addr = ln.Addr().String()
+			} else {
+				cfg := plainConfig()
+				cfg.Allow, cfg.ControlSocket = tc.allow, ""
+				addr = start(t, cfg).addr
+			}
+			readers, statuses := postWithoutBody(t, addr, tc.path, "", n)
+			for _, s := range statuses {
+				if s != tc.status {
+					t.Fatalf("HTTP %d, want %d", s, tc.status)
+				}
+			}
+			if open := stillOpen(readers); open > 0 {
+				t.Errorf("%d of %d connections still open 3 s after the answer", open, n)
+			}
+		})
+	}
+}
+
+// A request go-ocpp refuses under server start (a wrong password) ends its connection the
+// same way: go-ocpp sets the read deadline through recordingWriter, which unwraps to the
+// connection's writer.
+func TestRefusedPasswordEndsItsConnection(t *testing.T) {
+	cfg := plainConfig()
+	cfg.NoAuth, cfg.ControlSocket, cfg.PasswordsFile = false, "", writeFile(t, "pw", "CS1:secret\n")
+	r := start(t, cfg)
+	auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("CS1:wrong")) + "\r\n"
+	readers, statuses := postWithoutBody(t, r.addr, "/CS1", upgradeHeader+auth, 5)
+	for _, s := range statuses {
+		if s != http.StatusUnauthorized {
+			t.Fatalf("HTTP %d, want 401", s)
+		}
+	}
+	if open := stillOpen(readers); open > 0 {
+		t.Errorf("%d of 5 connections still open 3 s after the refusal", open)
+	}
+}
+
+// upgradeHeader asks for a WebSocket with OCPP 1.6.
+const upgradeHeader = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+	"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: ocpp1.6\r\n"
