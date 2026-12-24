@@ -34,10 +34,11 @@ ocppctl server start [--config csms.yaml] [flags]
 | `--tls-client-ca` | `OCPPCTL_TLS_CLIENT_CA` | | verify station client certificates against these CAs (security profile 3) |
 | `--insecure-transport` | `OCPPCTL_INSECURE_TRANSPORT` | false | allow listening without TLS (ws://) |
 | `--control-socket` | `OCPPCTL_CONTROL_SOCKET` | `ocppctl.sock` | the control socket; an empty value disables it |
-| `--max-stations` | `OCPPCTL_MAX_STATIONS` | 0 (10000) | more simultaneous stations are refused with HTTP 503; the same number bounds the stations being authenticated at once, of which one source address (an IPv4 address or an IPv6 /64) has at most an eighth, at least one (go-ocpp v0.7.0 and v0.7.1) |
+| `--max-stations` | `OCPPCTL_MAX_STATIONS` | 0 (10000) | most connections at once, from accept to the end of their session (see [Connections](#connections)); more are closed at accept |
+| `--max-stations-per-source` | `OCPPCTL_MAX_STATIONS_PER_SOURCE` | 0 (1 with one or two stations; with three or more max(2, total/8), below the total) | most of those connections from one source address; below `--max-stations`, or 1 when that is 1 (otherwise exit 3) |
 | `--ping-interval` | `OCPPCTL_PING_INTERVAL` | 0 | send WebSocket pings at this interval and drop a station whose pong is late |
 | `--rate-limit`, `--rate-burst` | `OCPPCTL_RATE_LIMIT`, `OCPPCTL_RATE_BURST` | 0 | handle at most this many messages a second per station, up to 1000000 (more wait; OCPP has no "too many" error); the burst defaults to the rate, rounded up. A rate that is not a number in that range is refused (exit 3) |
-| `--allow` | `OCPPCTL_ALLOW` | any | accept connections only from these addresses or CIDR prefixes (others: HTTP 403) |
+| `--allow` | `OCPPCTL_ALLOW` | any | accept connections only from these addresses or CIDR prefixes (others are closed at accept); an `--allow` that names no address (`--allow ""`, `OCPPCTL_ALLOW=,`) exits 3 |
 | `--duration` | `OCPPCTL_DURATION` | until Ctrl-C | stop after this long, e.g. `10m` |
 | `--format` | `OCPPCTL_FORMAT` | `text` | events as text, json (JSON Lines) or table |
 | `--debug` | | false | every frame and go-ocpp's log on stderr (never credentials) |
@@ -48,8 +49,10 @@ that cannot be bound or a control socket that cannot be created exits 4. Ctrl-C 
 end of `--duration` stops the server (exit 0): every session is closed with WebSocket
 status 1001 and the control socket is removed. `server start` returns once every session
 has ended and its `disconnected` event is written: within go-ocpp's bound of the closing
-handshake (10 s) for a station that does not complete it. A station that connects while
-the server stops is refused with HTTP 503.
+handshake (10 s) for a station that does not complete it, and within 10 s of the
+interrupt also when stdout does not take the events (see [The event output](#the-event-output)).
+A second Ctrl-C ends the process at once. A station that connects while the server stops
+is refused with HTTP 503.
 
 The station identity is the last path segment of the URL. OCPP 2.x identities must be
 identifierStrings without `:`, at most 48 characters (go-ocpp refuses others with HTTP 400). When a station
@@ -80,7 +83,7 @@ A server needs a way to authenticate stations, or `--no-auth` explicitly.
   station without one authenticates with its password.
 - Every refused connection is reported as a `refused` event with the identity, the
   remote address and the reason (wrong path, unknown identity, no credentials,
-  authentication failed, address not allowed). Credentials never appear in events or logs.
+  authentication failed, address not allowed, too many connections). Credentials never appear in events or logs.
 - Without TLS ocppctl refuses to listen unless `--insecure-transport` is given, the
   same rule as for the client.
 
@@ -165,17 +168,94 @@ and `--debug` output go to stderr.
 |---|---|---|
 | `listening` | the server is ready | `address`, `versions`, `control_socket` (when enabled) |
 | `connected` | a station's session started | `identity`, `version`, `remote`, `tls`, `compression`, `session_id` |
-| `refused` | a connection was refused before the WebSocket upgrade | `identity` (when known), `remote`, `reason` |
+| `refused` | a connection was closed at accept, or refused before the WebSocket upgrade | `identity` (when known), `remote`, `reason`; a path in `reason` is cut past 200 bytes and marked `(cut, N bytes)` |
 | `call_received` | a CALL from a station arrived | `identity`, `version`, `action`, `request` |
 | `answered` | it was answered | `identity`, `version`, `action`, and `response` or `error_code` (+ `error_description`) |
 | `send_received` | a SEND (2.1) arrived | `identity`, `version`, `action`, `request`; `error_code` when it fails the schema |
 | `call_sent` | `server call` sent a CALL | `identity`, `version`, `action`, `request` |
 | `call_result` | its outcome | `identity`, `version`, `action`, `duration_ms`, and `response`, or `error_code`/`error_description` (CALLERROR), or `reason` (timeout, lost connection, invalid response) |
 | `disconnected` | a session ended | `identity`, `version`, `remote`, `session_id`, `reason` |
+| `dropped` | events were dropped because the output fell behind | `class`, `source`, `reason`, `dropped` (see below) |
 | `stopping` | the server stops | |
 
-Every event has `time` (UTC, RFC 3339 with milliseconds) and `event`; fields that do not
-apply are omitted. `request` and `response` are the OCPP JSON as on the wire.
+Every event has `time` (UTC, RFC 3339 with milliseconds: when it happened) and `event`;
+fields that do not apply are omitted. `request` and `response` are the OCPP JSON as on the
+wire.
+
+### Connections
+
+`--allow` is checked when a connection is accepted, before anything else: a connection
+from an address outside it is closed at once, before TLS, and reported as a `refused`
+event.
+
+Each connection is counted from accept to the end of its session: the TLS handshake, the
+request headers, the authentication and the session itself. At most `--max-stations`
+connections are counted at once, and at most `--max-stations-per-source` of them come
+from one source: an IPv4 address (an IPv4-mapped IPv6 address counts as IPv4), an IPv6
+/64 prefix, or one shared source for connections whose address is not an IP address. A
+connection past either limit is closed at accept and reported as a `refused` event. No
+station is exempt, authenticated or not. The default share is 1 with one or two
+stations, and with three or more max(2, total/8), always below the total.
+
+A connection has 10 s from accept to complete its TLS handshake and send its request
+headers; bytes that come in do not extend it.
+
+A peer that has gone silent is detected within about 30 s, and its connection closed:
+accepted connections get TCP keep-alive (15 s idle, then 3 probes 5 s apart), and each
+write to a connection ends within 30 s. `--ping-interval` may detect it sooner. Where
+the system does not let a program set the probes, the system's values apply to an idle
+connection: on Windows before Windows 10 version 1709, 10 probes (about 65 s); on
+OpenBSD, which has no per-connection keep-alive settings, the system's (about 2 h 10 min
+by default); a warning on stderr says so once. On Linux, data already sent that the peer
+does not acknowledge is bounded by the same 30 s (`TCP_USER_TIMEOUT`); on other systems the
+write bound covers data only while it is written. In these cases `--ping-interval` bounds
+the detection, at about twice the interval, on any system.
+
+A station that connects again takes a place in the share of its new connection's
+source. The session it replaces is closed at once; if its connection is still open 3 s
+later (a peer that does not complete the closing handshake), it is closed. The place of
+the replaced session is given back once that session has ended. With one or two
+stations, a station that reconnects from the same address is admitted once its previous
+connection is detected closed (within about 30 s, or sooner with a ping interval).
+
+Many stations behind one address (a NAT, an OCPP 2.0.1 Local Controller) need
+`--max-stations-per-source` set to the number they reach, below `--max-stations`.
+
+Text a peer sends that an event repeats (an identity, an action, a path, an error) is cut
+past 512 bytes (a path past 200), and says how long it was.
+
+### The event output
+
+The events are queued and written to stdout by one goroutine of the server, so that a
+station's answer or a refused request does not wait while stdout takes the events of
+others. There are three classes of event, each with a queue of its own:
+
+| Class | Events | Queue |
+|---|---|---|
+| `refused` | the connections closed at accept (`--allow`, the limits) and the requests the server answers itself (HTTP 404, path) | 1024 events, 1 MiB |
+| `authentication` | the refusals of station authentication: HTTP 401 and 404 (unknown identity) | 1024 events, 1 MiB |
+| `station` | the other events: sessions, messages, `server call`, `listening`, `stopping` | 4096 events, 64 MiB |
+
+A source is an IPv4 address or an IPv6 /64 prefix; connections without an address share
+one source. A source may hold an eighth of a queue. A refusal past its source's share or
+past its queue is dropped. A station event past its source's share waits until an event of
+that source has been written (for a CALL, at most until go-ocpp's response timeout); past
+its queue it is dropped. The writer takes the classes in turn, and in each class the
+sources in turn; the events of one source in one class keep their order.
+
+Dropped events are counted per class, source and reason (for the station class, the event
+name), and reported at most once a second in `dropped` events, after the events that were
+written. Past 256 sources and reasons in a class, the others are counted together under the
+source `other`.
+
+```json
+{"time":"2026-12-06T10:00:01.002Z","event":"dropped","reason":"not found","class":"refused","source":"192.0.2.7","dropped":312}
+```
+
+When the server stops, stdout has until 9 seconds after the stop began (a tenth of a
+second at least) to take the events still queued. Past that the server gives up on them:
+it writes how many it did not write to stderr (waiting at most a second for it), and
+writes nothing more to stdout. An error writing stdout stops the server, as before.
 
 ```json
 {"time":"2026-10-18T09:12:03.120Z","event":"connected","identity":"CS001","version":"2.0.1","remote":"10.0.0.7:51544","tls":true,"compression":false,"session_id":"…"}
@@ -194,11 +274,14 @@ was chosen over a per-process temporary name, which the other commands could not
 discover, and over a shared directory such as /tmp, where another user could claim the
 name first.
 
-- The socket is created with mode 0600: only its owner can send CALLs through it. On
-  Unix the mode applies from the moment the socket exists.
-- When its directory can be written by other users and has no sticky bit, `server start`
-  prints a warning on stderr: such a user could replace the socket. Choose a directory
-  only you can write to.
+- On Unix, the socket is created with mode 0600, from the moment it exists: only its
+  owner can send CALLs through it.
+- On Unix, when its directory can be written by other users and has no sticky bit,
+  `server start` prints a warning on stderr: such a user could replace the socket. Choose
+  a directory only you can write to.
+- The mode and the warning are Unix only. On Windows, who can open the socket is decided
+  by the access control list of its directory: keep it in a directory only you can access,
+  such as one in your user profile.
 - A socket left behind by a server that is gone is replaced; if a running server answers
   on it, or the path is not a socket, `server start` exits 4 (`control_socket_failed`).
 - It is removed when the server stops. `--control-socket ''` disables it.

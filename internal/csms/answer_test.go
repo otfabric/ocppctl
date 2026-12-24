@@ -3,6 +3,7 @@
 package csms
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -16,7 +17,7 @@ import (
 // reported with that code: go-ocpp's validator reports it as a *ocpp.CallError, not a
 // validation error.
 func TestUnknownActionIsNotImplemented(t *testing.T) {
-	a := newAnswerer(Default(), func(types.ServerEvent) {})
+	a := newAnswerer(Default(), func(context.Context, string, types.ServerEvent) {})
 	_, err := a.answer(ocpp.V16, "CS1", "NoSuchAction", json.RawMessage(`{}`))
 	var ce *ocpp.CallError
 	if !errors.As(err, &ce) || ce.Code != ocpp.NotImplemented {

@@ -4,6 +4,7 @@ package csms
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -162,7 +163,7 @@ func FuzzCSMSAnswer(f *testing.F) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	f.Fuzz(func(t *testing.T, vi uint8, action string, req []byte) {
 		v := answerVersions[int(vi)%len(answerVersions)]
-		a := newAnswerer(m, func(types.ServerEvent) {})
+		a := newAnswerer(m, func(context.Context, string, types.ServerEvent) {})
 		a.now = func() time.Time { return now }
 		resp, err := a.answer(v, "CSF", action, req)
 		if err != nil {

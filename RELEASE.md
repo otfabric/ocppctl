@@ -1,5 +1,126 @@
 # ocppctl Releases
 
+## v0.7.0
+
+**Date:** 2026-12-24
+**Previous release:** v0.6.6
+
+### Summary
+
+`server start` writes its events from bounded queues on a goroutine of their own, counts
+each connection from accept to the end of its session, in all and per source address,
+checks `--allow` when a connection is accepted, and stops within 10 s also when stdout
+does not take its events. A new flag, `--max-stations-per-source`. Some behaviour changes,
+listed under Breaking. Built on go-ocpp v0.10.0 (was v0.9.0).
+
+### Breaking
+
+- **Events are written from queues, and some can be dropped.** Before: each event was
+  written to stdout as it happened, by the goroutine of the station or request it
+  concerned, which waited for the write. Now: events go into three queues (refused
+  connections, authentication refusals, station events), each bounded in events and bytes
+  and shared out by source address, and one goroutine writes them, taking the queues and
+  the sources in turn. A refusal past its source's share is dropped; a station event past
+  its source's share waits for that source's earlier events, and past its queue is
+  dropped. Dropped events are counted and reported in `dropped` events, at most once a
+  second. The events of one source in one queue keep their order; events of different
+  sources may come out in another order than before. Who notices: a consumer that relied
+  on the order of events across stations, or on all refusals being written while stdout
+  fell behind.
+- **`--allow` is checked at accept.** Before: an address outside `--allow` got an HTTP 403
+  answer after its TLS handshake and request. Now: its connection is closed when it is
+  accepted, with no TLS handshake and no answer, and a `refused` event says
+  `address not allowed (connection closed at accept)`. Who notices: a client outside
+  `--allow` that expected HTTP 403 (it now sees the connection closed).
+- **An `--allow` that names no address exits 3.** Before: `--allow ""`, `--allow ,`,
+  `--allow " "` or `OCPPCTL_ALLOW=,` were taken as no `--allow`, and any address was
+  accepted. Now: they are refused with exit 3 (`invalid_input`). There is no option to
+  get the old behaviour back: leave `--allow` out to accept any address. Who notices: a
+  script that passes an empty variable to `--allow`.
+- **Connections are counted from accept to the end of their session.** Before:
+  `--max-stations` bounded the sessions and the stations being authenticated (go-ocpp);
+  connections still in their TLS handshake or sending their request headers were not
+  counted, and were bounded by time only, 10 s for each of the two. Now: each connection
+  counts from accept until its session has ended: at most `--max-stations` in all, and at
+  most `--max-stations-per-source` from one source (an IPv4 address, an IPv6 /64, or one
+  shared source for addresses that are not IP addresses), whether the station
+  authenticates or not. The default share is 1 with one or two stations, and with three
+  or more max(2, total/8), always below the total. A connection past either limit is
+  closed at accept and reported as `too many connections (connection closed at accept)`,
+  where go-ocpp answered HTTP 503 before. A connection has 10 s from accept for its TLS
+  handshake and request headers together. Accepted connections get TCP keep-alive (15 s
+  idle, 3 probes 5 s apart), on Linux a `TCP_USER_TIMEOUT` of the same 30 s, and each
+  write to them ends within 30 s: a peer that has gone silent is detected within about
+  30 s, and its connection closed. Where the system cannot set these values (OpenBSD,
+  Windows before 10 version 1709), and for unacknowledged data outside Linux, detection
+  takes longer: `--ping-interval` bounds it at about twice the interval. A station that
+  connects again counts in the share of its new connection's source; the session it
+  replaces is closed, its connection at the latest 3 s later, and its place is given back
+  once its session has ended. With one or two stations, a station that reconnects from
+  the same address is admitted once its previous connection is detected closed (within
+  about 30 s, or sooner with a ping interval). Who notices: sites with more stations
+  behind one address (a NAT, an OCPP 2.0.1 Local Controller) than the default share,
+  which set `--max-stations-per-source` to their number, below `--max-stations`; and a
+  station that reconnects before its old session has ended to a server at its limit.
+- **Text from peers is cut in events.** Before: a refused event repeated the request path
+  in full, and an identity, an action or an error description of any length was repeated
+  as received. Now: a path in a reason is cut past 200 bytes, and those fields past 512
+  bytes; each says `(cut, N bytes)`. Who notices: a consumer that matched on long
+  identities or paths.
+- **Stop within 10 s; a second Ctrl-C ends the process.** Before: `server start` stopped
+  only once stdout had taken all queued events, and a second Ctrl-C was ignored. Now: stdout
+  has until 9 s after the stop began; past that, the events not written are counted on
+  stderr and `server start` returns. A second Ctrl-C ends the process at once. Who
+  notices: a consumer that stops reading stdout and then interrupts the server.
+
+### Added
+
+- **`--max-stations-per-source`** (`OCPPCTL_MAX_STATIONS_PER_SOURCE`): the most
+  connections from one source. 0 or unset: 1 with one or two stations, and with three or
+  more max(2, total/8), always below the total. A value given must be below
+  `--max-stations`, or 1 when that is 1; otherwise exit 3.
+- **`dropped` event**, with `class`, `source`, `reason` and `dropped` (docs/json-output.md).
+
+### Changed
+
+- **Built on go-ocpp v0.10.0** (was v0.9.0). See go-ocpp's RELEASE.md, section v0.10.0.
+  `server start` gives go-ocpp the same two limits, `--max-stations` and
+  `--max-stations-per-source`. With `--ping-interval`, a pong is now awaited for at most
+  the interval or 10 s, whichever is shorter (before: the interval). The `client` commands
+  are not affected.
+- Engineering policy 1.11 (`.otfabric/policy.yaml`); the shared workflows move to
+  otfabric/.github v3.10.0.
+- **Windows: the control socket.** docs/server-config.md and SECURITY.md say that the
+  socket's mode 0600 and the warning about a shared directory are Unix only; on Windows,
+  the directory's access control list decides who can open the socket.
+
+### Tests
+
+- `internal/csms`:
+  - The output: `TestSourceOf`, `TestBudgetShareBelowTotal`, `TestSmallQueue`,
+    `TestClassesHaveTheirOwnRoom`, `TestStationWaitsForItsOwnSource`,
+    `TestStationWaitEnds`, `TestDropReports`, `TestCloseBoundedWhileWriteHeld`,
+    `TestDispatcherWaitsForItsOwnSource`, `TestRefusedEventPathBounded`,
+    `TestStationAnsweredWhileRefusalReportHeld`, `TestRefusalsWhileOutputHeld`,
+    `TestRunReturnsWhileOutputHeld`, `TestRefusedEventSize`, `TestEventFieldsBounded`.
+  - The connections: `TestAdmissionBudget` (TLS handshake and request headers),
+    `TestAdmissionBudgetAsGoOCPP` (the same bound as go-ocpp's own `Serve`),
+    `TestAllowAtAccept`, `TestAdmissionDeadlineFromAccept`, `TestSharePerSource` (IPv4,
+    IPv4-mapped, IPv6 /64, no address; sessions and connections not yet authenticated),
+    `TestShareWithAuthentication`, `TestShareOfReplacement`, `TestShareSmallTotals`,
+    `TestMaxStationsPerSource`, `TestPlaceKeptUntilSessionEnds`,
+    `TestAdmissionReleasePoint`, `TestAdmittedDeadlines`, `TestAdmissionListenerErrors`,
+    `TestAdmissionHandshakeEnds`, `TestAdmissionLogOverflow`, `TestAllowNamesNoAddress`,
+    `TestReplacementFromTheSameSource`, `TestConnContextOfOtherConnection`,
+    `TestAcceptedKeepAlive`, `TestKeepAliveInPart`,
+    `TestUserTimeoutOnAcceptedConnection` (Linux), `TestSilentPeerWithDataInFlight`,
+    `TestReplacedSessionDrainBounded`, `TestReplacedSessionWaitingKeepsItsPlace`.
+- `internal/types`: `TestDroppedEventText`.
+- `cmd`: `TestServerAllowGivenEmpty`, `TestStopWithStalledOutput`, `TestExecute`,
+  `TestSecondInterrupt` (Unix).
+
+---
+
 ## v0.6.6
 
 **Date:** 2026-12-06

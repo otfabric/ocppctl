@@ -213,7 +213,7 @@ func (c *CSMS) Call(ctx context.Context, req ControlRequest) (*types.CallResult,
 	}
 	ev := types.NewServerEvent("call_sent")
 	ev.Identity, ev.Version, ev.Action, ev.Request = sess.ID(), v.String(), req.Action, payload
-	c.emit(ev)
+	c.stationEvent(ctx, sess.RemoteAddr(), ev)
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -237,11 +237,11 @@ func (c *CSMS) Call(ctx context.Context, req ControlRequest) (*types.CallResult,
 		if len(resp) > 0 {
 			ev.Response = resp
 		}
-		c.emit(ev)
+		c.stationEvent(ctx, sess.RemoteAddr(), ev)
 		return nil, ocpperr.Wrap(err, req.Action, ocppx.StateChanging(req.Action))
 	}
 	ev.Response = resp
-	c.emit(ev)
+	c.stationEvent(ctx, sess.RemoteAddr(), ev)
 	return &types.CallResult{Target: sess.ID(), Version: v.String(), Action: req.Action, Request: payload, Response: resp,
 		DurationMS: ms, Validated: !req.Raw, Received: []types.Received{}}, nil
 }

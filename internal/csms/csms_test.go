@@ -404,7 +404,6 @@ func TestPathAllowAndLimits(t *testing.T) {
 	cfg := plainConfig()
 	cfg.Path = "ocpp"
 	cfg.Allow = []string{"127.0.0.0/8"}
-	cfg.MaxStations = 1
 	cfg.RateLimit = 2.5
 	cfg.PingInterval = "1m"
 	cfg.ControlSocket = ""
@@ -414,17 +413,27 @@ func TestPathAllowAndLimits(t *testing.T) {
 		t.Errorf("outside the path: %v", err)
 	}
 	mustDial(t, "ws://"+r.addr+"/ocpp/CS1", ocpp.V201)
-	if _, err := dial(t, "ws://"+r.addr+"/ocpp/CS2", ocpp.V201); !errors.As(err, &he) || he.StatusCode != http.StatusServiceUnavailable {
+
+	// Past --max-stations, and outside --allow, a connection is closed at accept.
+	cfg.MaxStations = 1
+	r = start(t, cfg)
+	mustDial(t, "ws://"+r.addr+"/ocpp/CS1", ocpp.V201)
+	if _, err := dial(t, "ws://"+r.addr+"/ocpp/CS2", ocpp.V201); err == nil || errors.As(err, &he) {
 		t.Errorf("over the limit: %v", err)
 	}
+	r.ev.wait(t, func(e types.ServerEvent) bool {
+		return e.Event == "refused" && e.Reason == "too many connections (connection closed at accept)"
+	})
 
 	cfg = plainConfig()
 	cfg.Allow = []string{"10.1.2.3"}
 	r = start(t, cfg)
-	if _, err := dial(t, r.url("CS1"), ocpp.V201); !errors.As(err, &he) || he.StatusCode != http.StatusForbidden {
+	if _, err := dial(t, r.url("CS1"), ocpp.V201); err == nil || errors.As(err, &he) {
 		t.Errorf("not allowed: %v", err)
 	}
-	r.ev.wait(t, func(e types.ServerEvent) bool { return e.Event == "refused" && strings.Contains(e.Reason, "403") })
+	r.ev.wait(t, func(e types.ServerEvent) bool {
+		return e.Event == "refused" && e.Reason == "address not allowed (connection closed at accept)"
+	})
 }
 
 func TestDuration(t *testing.T) {

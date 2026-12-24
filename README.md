@@ -734,7 +734,7 @@ The server answers BootNotification from the model (Accepted, Pending or Rejecte
 | `--tls-cert`, `--tls-key`, `--tls-client-ca` | TLS, and client certificates |
 | `--insecure-transport` | allow listening without TLS |
 | `--control-socket` | the Unix socket of `server call` and `server stations` (default `ocppctl.sock` in the working directory; `''` disables it) |
-| `--max-stations`, `--ping-interval`, `--rate-limit`, `--rate-burst`, `--allow` | limits, keepalive, allowed addresses |
+| `--max-stations`, `--max-stations-per-source`, `--ping-interval`, `--rate-limit`, `--rate-burst`, `--allow` | limits, keepalive, allowed addresses |
 | `--duration` | stop after this long |
 
 `server stations` lists the connected stations; `server call <Action> --station ID` sends one a CALL, with `--yes` for anything that may change it. Both find the server through the control socket, so run them from the same directory or set `OCPPCTL_CONTROL_SOCKET`. The model, the events, the control socket protocol and a runbook are in [docs/server-config.md](docs/server-config.md). The server listens on all interfaces by default: see [SECURITY.md](SECURITY.md).
@@ -788,7 +788,7 @@ Some variables are shared by the client and the server, with a meaning for each:
 
 | Variable | Type | Description | Flag | Default |
 |----------|------|-------------|------|---------|
-| **OCPPCTL_ALLOW** | list | **`server start`**: accept connections only from these addresses or CIDR prefixes | `--allow` | any |
+| **OCPPCTL_ALLOW** | list | **`server start`**: accept connections only from these addresses or CIDR prefixes; a value that names none exits 3 | `--allow` | any |
 | **OCPPCTL_BOOT** | bool | **`client`** one-shot commands: send a BootNotification first and require Accepted | `--boot` | false |
 | **OCPPCTL_BOOT_MODEL** | string | Model of the `--boot` BootNotification | `--boot-model` | ocppctl |
 | **OCPPCTL_BOOT_VENDOR** | string | Vendor of the `--boot` BootNotification | `--boot-vendor` | OTFabric |
@@ -800,7 +800,8 @@ Some variables are shared by the client and the server, with a meaning for each:
 | **OCPPCTL_HEADER_FILE** | string | **`client`**: file of `NAME=VALUE` lines, extra handshake headers | `--header-file` | |
 | **OCPPCTL_INSECURE_TRANSPORT** | bool | **`client`**: allow ws://; **`server start`**: allow listening without TLS | `--insecure-transport` | false |
 | **OCPPCTL_LISTEN** | string | **`server start`**: host:port to listen on | `--listen` | :9000 |
-| **OCPPCTL_MAX_STATIONS** | int | **`server start`**: most stations at once (0: 10000) | `--max-stations` | 0 |
+| **OCPPCTL_MAX_STATIONS** | int | **`server start`**: most connections at once, from accept to the end of the session (0: 10000) | `--max-stations` | 0 |
+| **OCPPCTL_MAX_STATIONS_PER_SOURCE** | int | **`server start`**: most of them from one source address (0: 1 with one or two stations, otherwise max(2, total/8), below the total) | `--max-stations-per-source` | 0 |
 | **OCPPCTL_NO_AUTH** | bool | **`server start`**: accept every station without authentication | `--no-auth` | false |
 | **OCPPCTL_OCPP_VERSION** | list | **`client`**: versions to offer; **`server start`**: versions to accept; **`actions`**, **`validate`**, **`frame`**: the one version | `--ocpp-version` | 2.1,2.0.1,1.6 (`client send`: 2.1; offline: 2.0.1) |
 | **OCPPCTL_OUTPUT** | string | **`server generate-config`**: file to write (`-`: stdout) | `--output` | - |
