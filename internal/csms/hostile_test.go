@@ -41,7 +41,8 @@ func TestHostileIdentityText(t *testing.T) {
 
 // A connection the server refuses before the WebSocket upgrade (wrong path, address not
 // allowed) must not stay open: otherwise anyone, even from an address --allow refuses, can
-// hold any number of idle connections.
+// hold any number of idle connections. An address --allow refuses is closed at accept,
+// without an answer.
 func TestRefusedConnectionIsClosed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		allow []string
@@ -59,6 +60,13 @@ func TestRefusedConnectionIsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = c.Close() }()
+			_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if tc.allow != nil {
+				if n, err := c.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+					t.Errorf("read: %d bytes, %v; want the connection closed", n, err)
+				}
+				return
+			}
 			if _, err := io.WriteString(c, "GET "+tc.path+" HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
 				t.Fatal(err)
 			}
@@ -331,20 +339,18 @@ func stillOpen(readers []*bufio.Reader) int {
 	return open
 }
 
-// A request that server start answers itself (a path that is not <prefix><identity>, an
-// address --allow refuses, a request after it stopped) is not read any further: its
+// A request that server start answers itself (a path that is not <prefix><identity>, a
+// request after it stopped) is not read any further: its
 // connection closes once the answer is written, also when the request announced a body
 // that does not come. None of 20 such connections stays open.
 func TestAnsweredRequestEndsItsConnection(t *testing.T) {
 	const n = 20
 	for name, tc := range map[string]struct {
-		allow   []string
 		path    string
 		stopped bool
 		status  int
 	}{
 		"path":    {path: "/a/b", status: http.StatusNotFound},
-		"allow":   {allow: []string{"10.9.9.9"}, path: "/CS1", status: http.StatusForbidden},
 		"stopped": {path: "/CS1", stopped: true, status: http.StatusServiceUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -352,7 +358,7 @@ func TestAnsweredRequestEndsItsConnection(t *testing.T) {
 			if tc.stopped {
 				// The state Run leaves the handler in once it has stopped: set under mu,
 				// as Run does, with a server of the test still accepting requests.
-				c := &CSMS{}
+				c := &CSMS{plan: &plan{}}
 				c.mu.Lock()
 				c.stopped = true
 				c.mu.Unlock()
@@ -366,7 +372,7 @@ func TestAnsweredRequestEndsItsConnection(t *testing.T) {
 				addr = ln.Addr().String()
 			} else {
 				cfg := plainConfig()
-				cfg.Allow, cfg.ControlSocket = tc.allow, ""
+				cfg.ControlSocket = ""
 				addr = start(t, cfg).addr
 			}
 			readers, statuses := postWithoutBody(t, addr, tc.path, "", n)

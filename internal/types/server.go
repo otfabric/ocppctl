@@ -19,7 +19,7 @@ const TimeLayout = "2006-01-02T15:04:05.000Z07:00"
 type ServerEvent struct {
 	Time string `json:"time"`
 	// Event is listening, connected, refused, call_received, answered, send_received,
-	// call_sent, call_result, disconnected or stopping.
+	// call_sent, call_result, disconnected, dropped or stopping.
 	Event    string `json:"event"`
 	Identity string `json:"identity,omitempty"`
 	Version  string `json:"version,omitempty"`
@@ -39,8 +39,15 @@ type ServerEvent struct {
 	ErrorCode        string          `json:"error_code,omitempty"`
 	ErrorDescription string          `json:"error_description,omitempty"`
 	DurationMS       *int64          `json:"duration_ms,omitempty"`
-	// Reason says why a connection was refused or ended.
+	// Reason says why a connection was refused or ended; for dropped, what was dropped.
 	Reason string `json:"reason,omitempty"`
+	// Class, Source and Dropped describe events the output did not take (dropped): their
+	// class (refused, authentication or station), the source they came from (an IPv4
+	// address, an IPv6 /64 prefix, local, other, or empty for connections without an
+	// address) and how many.
+	Class   string `json:"class,omitempty"`
+	Source  string `json:"source,omitempty"`
+	Dropped *int64 `json:"dropped,omitempty"`
 }
 
 // NewServerEvent returns an event stamped with the current time.
@@ -80,6 +87,12 @@ func (e *ServerEvent) detail() string {
 	}
 	if e.DurationMS != nil {
 		add("duration_ms=%d", *e.DurationMS)
+	}
+	if e.Class != "" {
+		add("class=%s", e.Class)
+	}
+	if e.Dropped != nil {
+		add("source=%q dropped=%d", e.Source, *e.Dropped)
 	}
 	if e.Reason != "" {
 		add("reason=%q", e.Reason)

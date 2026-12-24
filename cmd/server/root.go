@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -110,6 +111,7 @@ The server runs until interrupted (Ctrl-C), or for --duration.`,
 	})
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		cfg.Debug = cli.Debug(cmd)
+		cfg.AllowGiven = cmd.Flags().Changed("allow")
 		return runner.RunStream(cmd, cfg.OutputFormat,
 			func() error { return csms.Check(&cfg) },
 			func(ctx context.Context, out *format.StreamWriter) (int, error) {
@@ -117,16 +119,25 @@ The server runs until interrupted (Ctrl-C), or for --duration.`,
 				// disk, a closed pipe), it stops instead of serving stations unseen.
 				ctx, stop := context.WithCancel(ctx)
 				defer stop()
+				// emit runs on the output's goroutine; a write still in progress when Run
+				// gives up on the output may end after Run has returned.
+				var mu sync.Mutex
 				var writeErr error
 				emit := func(e types.ServerEvent) {
-					if err := out.Write(&e); err != nil && writeErr == nil {
-						writeErr = err
+					if err := out.Write(&e); err != nil {
+						mu.Lock()
+						if writeErr == nil {
+							writeErr = err
+						}
+						mu.Unlock()
 						stop()
 					}
 				}
 				if err := csms.Run(ctx, &cfg, emit, cmd.ErrOrStderr(), nil); err != nil {
 					return 0, err
 				}
+				mu.Lock()
+				defer mu.Unlock()
 				if writeErr != nil {
 					return 0, errs.Output(errs.CodeOutputWriteFailed, writeErr)
 				}

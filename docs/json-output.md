@@ -181,19 +181,20 @@ The summary of a run with several stations goes to stderr as text.
 
 ### `server start`: server events
 
-One object per line, written as it happens; every event has `time` (UTC, three fractional digits) and `event`.
+One object per line, written from a queue (see [server-config.md](server-config.md#the-event-output)); every event has `time` (UTC, three fractional digits: when it happened) and `event`.
 
 | `event` | Fields |
 |---------|--------|
 | `listening` | `address`, `versions`, `control_socket` (when enabled) |
 | `connected` | `identity`, `version`, `remote`, `tls`, `compression`, `session_id` |
-| `refused` | `identity` (when known), `remote`, `reason` |
+| `refused` | `identity` (when known), `remote`, `reason` (a path in it is cut past 200 bytes); a connection closed at accept has the reason `address not allowed (connection closed at accept)` or `too many connections (connection closed at accept)` |
 | `call_received` | `identity`, `version`, `action`, `request` |
 | `answered` | `identity`, `version`, `action`, and `response` or `error_code` (+ `error_description`) |
 | `send_received` | `identity`, `version`, `action`, `request`; `error_code`, `error_description` when it fails the schema |
 | `call_sent` | `identity`, `version`, `action`, `request` (a `server call`) |
 | `call_result` | `identity`, `version`, `action`, `duration_ms`, and `response`, or `error_code` / `error_description` (CALLERROR), or `reason` (timeout, lost connection, invalid response) |
 | `disconnected` | `identity`, `version`, `remote`, `session_id`, `reason` |
+| `dropped` | `class` (`refused`, `authentication` or `station`), `source` (an IPv4 address, an IPv6 /64 prefix, `local`, `other`, or empty for connections without an address), `reason` (why the events were refused, or the name of the events), `dropped` (how many since the last report) |
 | `stopping` | |
 
 See [server-config.md](server-config.md#events).

@@ -68,3 +68,17 @@ func TestServerEventTextKeepsPayload(t *testing.T) {
 		t.Errorf("invalid JSON is not quoted: %s", text)
 	}
 }
+
+// A dropped event shows its class, source and count.
+func TestDroppedEventText(t *testing.T) {
+	e := NewServerEvent("dropped")
+	n := int64(312)
+	e.Class, e.Source, e.Reason, e.Dropped = "refused", "192.0.2.7", "not found", &n
+	text, err := e.MarshalTextOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `class=refused source="192.0.2.7" dropped=312 reason="not found"`) {
+		t.Errorf("text: %s", text)
+	}
+}

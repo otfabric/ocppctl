@@ -102,9 +102,17 @@ OCPPCTL_FORMAT=json) prints the same as one JSON object.`,
 
 // Execute runs the root command and returns the process exit code (main should call os.Exit).
 func Execute() int {
+	return execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+}
+
+// execute is Execute with its arguments and streams. The first interrupt (Ctrl-C, SIGTERM)
+// ends the context of the command, which stops; it also ends the handling of interrupts,
+// so that a second one ends the process at once.
+func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	context.AfterFunc(ctx, stop)
+	return Run(ctx, args, stdin, stdout, stderr)
 }
 
 // Run executes ocppctl with args, reading stdin and writing to stdout and stderr, and

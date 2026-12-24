@@ -331,8 +331,10 @@ ocppctl server start --listen :8443 --tls-cert … --tls-key … --tls-client-ca
 - CALLs that may change a station (everything but the read-only Get…
   requests) need `--yes`, as bacnetctl's `--yes-i-am-sure`: the station may
   be a real charger.
-- `--max-stations`, `--allow CIDR`, `--ping-interval`, `--rate-limit` and
-  `--rate-burst` map to go-ocpp's server options.
+- `--ping-interval`, `--rate-limit` and `--rate-burst` map to go-ocpp's server
+  options; `--max-stations` does too, and with `--max-stations-per-source` and
+  `--allow CIDR` it also bounds the connections from accept, which ocppctl counts
+  itself (server-config.md, Connections).
 
 The reference is [server-config.md](server-config.md).
 

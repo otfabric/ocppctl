@@ -25,15 +25,16 @@ var fallbacks = []json.RawMessage{
 // answerer answers the stations' CALLs from the model. It is shared by every version.
 type answerer struct {
 	model *Model
-	emit  func(types.ServerEvent)
-	now   func() time.Time
+	// post queues an event of the station at a remote address (CSMS.stationEvent).
+	post func(ctx context.Context, remote string, ev types.ServerEvent)
+	now  func() time.Time
 
 	mu     sync.Mutex
 	nextTx int
 }
 
-func newAnswerer(m *Model, emit func(types.ServerEvent)) *answerer {
-	return &answerer{model: m, emit: emit, now: time.Now, nextTx: *m.Transactions.FirstID}
+func newAnswerer(m *Model, post func(context.Context, string, types.ServerEvent)) *answerer {
+	return &answerer{model: m, post: post, now: time.Now, nextTx: *m.Transactions.FirstID}
 }
 
 // dispatcher is the ocpp.Dispatcher of one version.
@@ -43,10 +44,11 @@ type dispatcher struct {
 }
 
 // Dispatch implements ocpp.Dispatcher.
-func (d dispatcher) Dispatch(_ context.Context, p ocpp.Peer, action string, payload json.RawMessage) (json.RawMessage, error) {
+func (d dispatcher) Dispatch(ctx context.Context, p ocpp.Peer, action string, payload json.RawMessage) (json.RawMessage, error) {
+	remote := peerRemote(p)
 	ev := types.NewServerEvent("call_received")
 	ev.Identity, ev.Version, ev.Action, ev.Request = p.ID(), d.v.String(), action, payload
-	d.a.emit(ev)
+	d.a.post(ctx, remote, ev)
 
 	resp, err := d.a.answer(d.v, p.ID(), action, payload)
 
@@ -61,19 +63,19 @@ func (d dispatcher) Dispatch(_ context.Context, p ocpp.Peer, action string, payl
 	default:
 		ev.Response = resp
 	}
-	d.a.emit(ev)
+	d.a.post(ctx, remote, ev)
 	return resp, err
 }
 
 // DispatchSend implements ocpp.SendDispatcher (OCPP 2.1): a SEND is recorded, never
 // answered. An invalid one is reported with the error code it would have had.
-func (d dispatcher) DispatchSend(_ context.Context, p ocpp.Peer, action string, payload json.RawMessage) error {
+func (d dispatcher) DispatchSend(ctx context.Context, p ocpp.Peer, action string, payload json.RawMessage) error {
 	ev := types.NewServerEvent("send_received")
 	ev.Identity, ev.Version, ev.Action, ev.Request = p.ID(), d.v.String(), action, payload
 	if err := ocppx.ValidateRequest(d.v, action, payload); err != nil {
 		ev.ErrorCode, ev.ErrorDescription = errorCode(err), err.Error()
 	}
-	d.a.emit(ev)
+	d.a.post(ctx, peerRemote(p), ev)
 	return nil
 }
 
